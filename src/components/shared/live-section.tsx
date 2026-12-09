@@ -8,7 +8,7 @@ import { TaxSettings } from "@/components/shared/tax-settings";
 import { DashboardPanels, ControlPanels } from "@/components/shared/operations-overview";
 import { ContractModels } from "@/components/shared/contract-models";
 import { MockFiscalFlow } from "@/components/shared/mock-fiscal-flow";
-import { commission, deriveRow, gross } from "@/features/legacy/derived";
+import { compareContracts, deriveRow, summarizeFinances, type ContractOrder, type FinancialSummaryMode } from "@/features/legacy/derived";
 
 type Row = Record<string, unknown>;
 type Editor = { module: Module; row?: Row };
@@ -17,7 +17,7 @@ const now = () => { const date = new Date(); return [date.getFullYear(), String(
 const month = () => now().slice(0, 7);
 const amount = (value: unknown) => Number(value || 0);
 const moneyFields = new Set(["aluguel", "caucao", "adiantado", "tx_incendio", "fianca", "condominio", "iptu", "agua_luz", "valor", "valor_total", "valor_parcela", "valor_materiais", "valor_mao_obra", "total_bruto", "taxa", "total_liquido", "saldo", "imposto"]);
-const computedLabels: Record<string, string> = { total_bruto: "Total bruto", taxa: "Comissão", total_liquido: "Total líquido", saldo: "Saldo", imposto: "Imposto", situacao: "Situação" };
+const computedLabels: Record<string, string> = { total_bruto: "Total bruto", taxa: "Comissão da imobiliária", total_liquido: "Total líquido", saldo: "Saldo", imposto: "Imposto", situacao: "Situação" };
 const totalFields: Record<string, string[]> = { lancamentos: ["aluguel", "total_bruto", "taxa", "total_liquido"], iptus: ["saldo"], despesas: ["valor"], pendencias: ["valor"] };
 const labelFor = (module: Module, name: string) => module.fields.find((field) => field.name === name)?.label ?? computedLabels[name] ?? name.replaceAll("_", " ");
 const valueFor = (module: Module, name: string, value: unknown) => {
@@ -167,6 +167,8 @@ export function LiveSection({ section, canEdit }: { section: DemoSection; canEdi
   const [search, setSearch] = useState("");
   const [competencia, setCompetencia] = useState(month);
   const [status, setStatus] = useState(section.path === "contratos" ? "ativos" : "");
+  const [contractOrder, setContractOrder] = useState<ContractOrder>("proprietario");
+  const [summaryMode, setSummaryMode] = useState<FinancialSummaryMode>("gross");
   const [order, setOrder] = useState<"asc" | "desc">("asc");
   const [dueFrom, setDueFrom] = useState("");
   const [dueTo, setDueTo] = useState("");
@@ -374,29 +376,38 @@ export function LiveSection({ section, canEdit }: { section: DemoSection; canEdi
     if (name === "notas_fiscais" && status) return row.status === status;
     if (name === "despesas" && status) return row.situacao === status;
     return true;
-  }).sort((a, b) => name === "lancamentos" ? (order === "asc" ? 1 : -1) * (Number(a.vencimento_dia || 0) - Number(b.vencimento_dia || 0) || Number(a.contrato_numero || 0) - Number(b.contrato_numero || 0)) : 0)
+  }).sort((a, b) => {
+    if (name === "contratos") return compareContracts(a, b, contractOrder);
+    if (name === "lancamentos") {
+      const byDueDate = amount(a.vencimento_dia) - amount(b.vencimento_dia);
+      const byContract = amount(a.contrato_numero) - amount(b.contrato_numero);
+      return (order === "asc" ? 1 : -1) * (byDueDate || byContract);
+    }
+    return 0;
+  })
     .map((row) => deriveRow(name, row, contractsByNumber, taxRates));
   const lancamentos = rowsFor("lancamentos");
-  const recebido = lancamentos.filter((row) => row.recebido_em);
+  const showFinancialSummary = section.path === "dashboard" || section.path === "lancamentos";
+  const summary = summarizeFinances(lancamentos, summaryMode);
+  const isGross = summaryMode === "gross";
+  const receivedCount = section.path === "dashboard"
+    ? ` (${lancamentos.filter((row) => row.recebido_em).length}/${lancamentos.length})`
+    : "";
+  const financialCards: [string, string, string?][] = [
+    [isGross ? "Total bruto previsto" : "Comissão prevista", currency.format(summary.expected)],
+    [`${isGross ? "Total bruto recebido" : "Comissão recebida"}${receivedCount}`, currency.format(summary.received), "green"],
+    [isGross ? "Total bruto a receber" : "Comissão a receber", currency.format(summary.pending), "orange"],
+  ];
   const monthExpenses = (data.despesas ?? []).filter((row) => row.competencia === competencia);
-  const cards = section.path === "dashboard"
+  const cards: [string, string, string?][] = section.path === "dashboard"
     ? [
       ["Contratos ativos", String((data.contratos ?? []).filter((row) => Number(row.ativo) === 1).length)],
-      ["Previsto no mês (bruto)", currency.format(lancamentos.reduce((sum, row) => sum + gross(row), 0))],
-      [`Recebido (${recebido.length}/${lancamentos.length})`, currency.format(recebido.reduce((sum, row) => sum + gross(row), 0))],
-      ["A receber", currency.format(lancamentos.filter((row) => !row.recebido_em).reduce((sum, row) => sum + gross(row), 0))],
-      ["Comissão prevista", currency.format(lancamentos.reduce((sum, row) => sum + commission(row), 0))],
-      ["Comissão recebida", currency.format(recebido.reduce((sum, row) => sum + commission(row), 0))],
-      ["Despesas pendentes", currency.format((data.despesas ?? []).filter((row) => row.competencia === competencia && row.situacao !== "pago").reduce((sum, row) => sum + amount(row.valor), 0))],
+      ...financialCards,
+      ["Despesas pendentes", currency.format(monthExpenses.filter((row) => row.situacao !== "pago").reduce((sum, row) => sum + amount(row.valor), 0)), "red"],
       ["Caixa atual", currency.format(amount((data.caixas ?? []).find((row) => row.nome === "CAIXA ATUAL")?.valor))],
     ]
     : section.path === "lancamentos"
-      ? [
-        ["Lançamentos", String(lancamentos.length)],
-        ["Previsto", currency.format(lancamentos.reduce((sum, row) => sum + gross(row), 0))],
-        ["Recebido", currency.format(recebido.reduce((sum, row) => sum + gross(row), 0))],
-        ["Comissão prevista", currency.format(lancamentos.reduce((sum, row) => sum + commission(row), 0))],
-      ]
+      ? [["Lançamentos", String(lancamentos.length)], ...financialCards]
     : section.path === "despesas"
       ? [["Total do mês", currency.format(monthExpenses.reduce((sum, row) => sum + amount(row.valor), 0))],
          ["Fixas e mensais", currency.format(monthExpenses.filter((row) => row.categoria !== "ordinária").reduce((sum, row) => sum + amount(row.valor), 0))],
@@ -408,6 +419,9 @@ export function LiveSection({ section, canEdit }: { section: DemoSection; canEdi
     <div className="page-intro"><div><p className="eyebrow">Dados da equipe</p><h1>{section.heading}</h1><p className="muted">{section.description}</p></div></div>
     <div className="toolbar">
       {["dashboard", "lancamentos", "despesas"].includes(section.path) && <label className="month-control">Competência <input type="month" value={competencia} onChange={(event) => setCompetencia(event.target.value)} /></label>}
+      {showFinancialSummary && <label>Exibir no resumo <select value={summaryMode} onChange={(event) => setSummaryMode(event.target.value as FinancialSummaryMode)}>
+        <option value="gross">Total bruto</option><option value="commission">Comissão da imobiliária</option>
+      </select></label>}
       {names.length > 0 && <label className="search-control">Buscar<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Filtrar registros..." /></label>}
       {section.path === "lancamentos" && <><select aria-label="Situação" value={status} onChange={(event) => setStatus(event.target.value)}><option value="">Todos</option><option value="recebido">Recebidos</option><option value="pendente">Pendentes</option></select><select aria-label="Ordem por vencimento" value={order} onChange={(event) => setOrder(event.target.value as "asc" | "desc")}><option value="asc">Vencimento crescente</option><option value="desc">Vencimento decrescente</option></select>
         <label>Venc. de <input type="number" min="1" max="31" value={dueFrom} onChange={(event) => setDueFrom(event.target.value)} className="day-input" /></label>
@@ -415,12 +429,15 @@ export function LiveSection({ section, canEdit }: { section: DemoSection; canEdi
         {editable("lancamentos") && <button className="primary" type="button" disabled={busy} onClick={generateMonth}>Gerar mês</button>}</>}
       {section.path === "cadastros" && <select aria-label="Tipo de pessoa" value={personType} onChange={(event) => setPersonType(event.target.value)}><option value="">Todas as pessoas</option><option value="inquilino">Inquilinos</option><option value="proprietario">Proprietários</option><option value="fiador">Fiadores</option></select>}
       {section.path === "contratos" && <select aria-label="Situação" value={status} onChange={(event) => setStatus(event.target.value)}><option value="">Todos os contratos</option><option value="ativos">Somente ativos</option></select>}
+      {section.path === "contratos" && <label>Ordenar por <select value={contractOrder} onChange={(event) => setContractOrder(event.target.value as ContractOrder)}>
+        <option value="proprietario">Proprietário (A–Z)</option><option value="inquilino">Inquilino (A–Z)</option>
+      </select></label>}
       {section.path === "notas" && <select aria-label="Situação" value={status} onChange={(event) => setStatus(event.target.value)}><option value="">Todas</option><option value="a emitir">A emitir</option><option value="emitida">Emitidas</option></select>}
       {section.path === "despesas" && <><select aria-label="Situação" value={status} onChange={(event) => setStatus(event.target.value)}><option value="">Todas</option><option value="pendente">Pendentes</option><option value="pago">Pagas</option></select><select aria-label="Categoria" value={expenseCategory} onChange={(event) => setExpenseCategory(event.target.value)}><option value="">Todas as categorias</option><option value="fixas">Fixas e mensais</option><option value="ordinaria">Ordinárias</option></select>{editable("despesas") && <button type="button" onClick={() => copyDialog.current?.showModal()} disabled={busy}>Copiar despesas</button>}</>}
       {(sectionModules[section.path] ?? []).filter((name) => modules[name]?.create !== false && editable(name)).map((name) => <button key={name} type="button" className="primary" disabled={busy} onClick={() => open(modules[name])}>Novo {modules[name].title.toLowerCase()}</button>)}
     </div>
     <p role="status" aria-live="polite" className="action-notice">{busy ? "Carregando..." : notice}</p>
-    {cards.length > 0 && <div className="cards">{cards.map(([label, value]) => <div className={`card ${label.startsWith("Recebido") || label === "Comissão recebida" ? "green" : label === "A receber" || label === "Pendente" ? "orange" : label === "Despesas pendentes" ? "red" : ""}`} key={label}><div className="s">{label}</div><div className="v">{value}</div></div>)}</div>}
+    {cards.length > 0 && <div className="cards">{cards.map(([label, value, tone]) => <div className={`card ${tone ?? ""}`} key={label}><div className="s">{label}</div><div className="v">{value}</div></div>)}</div>}
     {section.path === "dashboard" && <DashboardPanels data={data} competencia={competencia} search={search} />}
     {section.path === "dashboard" && <div className="panel-grid">
       <RowTable module={modules.lancamentos} title="Pendentes de recebimento" rows={lancamentos.filter((row) => !row.recebido_em)} search={search} editable={editable("lancamentos")} onEdit={(row) => open(modules.lancamentos, row)} onDelete={(row) => remove(modules.lancamentos, row)} onAction={(row, action) => rowAction(modules.lancamentos, row, action)} />

@@ -26,7 +26,7 @@ const contract = field("contrato_numero", "Contrato", "contract");
 
 export const modules: Record<string, Module> = {
   contratos: {
-    table: "contratos", title: "Contratos", key: "numero", columns: ["numero", "proprietario", "inquilino", "endereco", "mes_reajuste", "garantia", "aluguel", "total_bruto", "pct_imob", "total_liquido", "vencimento_dia", "ativo"],
+    table: "contratos", title: "Contratos", key: "numero", columns: ["numero", "proprietario", "inquilino", "endereco", "mes_reajuste", "garantia", "aluguel", "iptu", "condominio", "total_bruto", "pct_imob", "taxa", "total_liquido", "vencimento_dia", "ativo"],
     fields: [
       field("numero", "Número", "number", true), field("proprietario", "Proprietário"), field("inquilino", "Inquilino"),
       field("endereco", "Endereço"), field("proprietario_id", "Vincular proprietário", "person"),
@@ -40,7 +40,7 @@ export const modules: Record<string, Module> = {
     ],
   },
   lancamentos: {
-    table: "lancamentos", title: "Lançamentos", key: "id", columns: ["contrato_numero", "inquilino", "proprietario", "aluguel", "total_bruto", "pct_imob", "taxa", "total_liquido", "vencimento_dia", "recebido_em", "via", "repassado_em", "situacao"],
+    table: "lancamentos", title: "Lançamentos", key: "id", columns: ["contrato_numero", "inquilino", "proprietario", "aluguel", "total_bruto", "iptu", "condominio", "pct_imob", "taxa", "total_liquido", "vencimento_dia", "recebido_em", "via", "repassado_em", "situacao"],
     create: false,
     fields: [
       money("aluguel", "Aluguel"), money("caucao", "Caução"), money("adiantado", "Adiantado"),
