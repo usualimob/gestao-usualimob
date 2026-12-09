@@ -1,12 +1,35 @@
 export type LegacyRow = Record<string, unknown>;
+export type ContractOrder = "proprietario" | "inquilino";
+export type FinancialSummaryMode = "gross" | "commission";
 
 const number = (value: unknown) => Number(value || 0);
+const nameCollator = new Intl.Collator("pt-BR", { sensitivity: "base" });
+
+export function compareContracts(a: LegacyRow, b: LegacyRow, order: ContractOrder) {
+  const first = String(a[order] ?? "").trim();
+  const second = String(b[order] ?? "").trim();
+  return Number(!first) - Number(!second)
+    || nameCollator.compare(first, second)
+    || number(a.numero) - number(b.numero);
+}
 
 export const gross = (row: LegacyRow) =>
   ["aluguel", "tx_incendio", "fianca", "condominio", "iptu", "agua_luz"]
     .reduce((total, key) => total + number(row[key]), 0);
 
 export const commission = (row: LegacyRow) => number(row.aluguel) * number(row.pct_imob);
+
+export function summarizeFinances(rows: LegacyRow[], mode: FinancialSummaryMode) {
+  const getValue = mode === "gross" ? gross : commission;
+  let received = 0;
+  let pending = 0;
+  for (const row of rows) {
+    const value = getValue(row);
+    if (row.recebido_em) received += value;
+    else pending += value;
+  }
+  return { expected: received + pending, received, pending };
+}
 
 export function deriveRow(
   table: string,

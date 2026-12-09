@@ -1,10 +1,11 @@
 "use client";
 
+import { commission, gross } from "@/features/legacy/derived";
+
 type Row = Record<string, unknown>;
 type Data = Record<string, Row[]>;
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const amount = (value: unknown) => Number(value || 0);
-const gross = (row: Row) => ["aluguel", "tx_incendio", "fianca", "condominio", "iptu", "agua_luz"].reduce((sum, key) => sum + amount(row[key]), 0);
 
 export function DashboardPanels({ data, competencia, search = "" }: { data: Data; competencia: string; search?: string }) {
   const history = new Map<string, { expected: number; received: number; fee: number }>();
@@ -13,7 +14,7 @@ export function DashboardPanels({ data, competencia, search = "" }: { data: Data
     const item = history.get(key) ?? { expected: 0, received: 0, fee: 0 };
     item.expected += gross(row);
     if (row.recebido_em) item.received += gross(row);
-    item.fee += amount(row.aluguel) * amount(row.pct_imob);
+    item.fee += commission(row);
     history.set(key, item);
   }
   const months = [...history].sort(([a], [b]) => a.localeCompare(b)).slice(-12);
@@ -38,7 +39,7 @@ export function DashboardPanels({ data, competencia, search = "" }: { data: Data
     return matchesMonth && matchesSearch;
   });
   return <div className="panel-grid overview-panels">
-    <section className="panel"><h2>Evolução mensal · previsto × recebido</h2>
+    <section className="panel"><h2>Evolução do total bruto · previsto × recebido</h2>
       {months.length ? months.map(([key, item]) => <div className="bar-row" key={key}>
         <span>{key}</span><div className="bar-track" aria-label={`Previsto ${money.format(item.expected)}; recebido ${money.format(item.received)}`}>
           <div className="bar-expected" style={{ width: `${100 * item.expected / max}%` }} />
@@ -53,11 +54,11 @@ export function DashboardPanels({ data, competencia, search = "" }: { data: Data
       </div>) : <p className="muted">Sem histórico.</p>}
     </section>
     <section className="panel"><h2>Histórico mensal</h2>
-      <div className="table-scroll"><table><thead><tr><th scope="col">Mês</th><th scope="col" className="numeric">Bruto</th><th scope="col" className="numeric">Recebido</th><th scope="col" className="numeric">Comissão</th></tr></thead><tbody>
+      <div className="table-scroll"><table><thead><tr><th scope="col">Mês</th><th scope="col" className="numeric">Bruto previsto</th><th scope="col" className="numeric">Bruto recebido</th><th scope="col" className="numeric">Comissão prevista</th></tr></thead><tbody>
         {[...history].reverse().map(([key, item]) => <tr key={key}><td>{key}</td><td className="numeric">{money.format(item.expected)}</td><td className="numeric">{money.format(item.received)}</td><td className="numeric">{money.format(item.fee)}</td></tr>)}
       </tbody></table></div>
     </section>
-    <section className="panel"><h2>Situação da competência</h2>
+    <section className="panel"><h2>Total bruto da competência</h2>
       {(() => {
         const monthRows = (data.lancamentos ?? []).filter((row) => row.competencia === competencia);
         const expected = monthRows.reduce((sum, row) => sum + gross(row), 0);
@@ -121,7 +122,7 @@ export function ControlPanels({ data }: { data: Data }) {
     if (!row.recebido_em || row.repassado_em) continue;
     const contract = contracts.get(Number(row.contrato_numero));
     add("Repasses", `Contrato ${row.contrato_numero} · ${contract?.proprietario ?? ""}`,
-      gross(row) - amount(row.aluguel) * amount(row.pct_imob), String(row.recebido_em));
+      gross(row) - commission(row), String(row.recebido_em));
   }
   for (const row of data.manutencoes ?? []) {
     if (row.situacao === "programada") add("Manutenções", String(row.detalhes), amount(row.valor_materiais) + amount(row.valor_mao_obra), String(row.data_programada));

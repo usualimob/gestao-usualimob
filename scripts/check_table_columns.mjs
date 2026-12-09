@@ -5,6 +5,12 @@ assert.deepEqual(getOverviewColumns(modules.lancamentos), ["contrato_numero", "i
 assert.deepEqual(getOverviewColumns(modules.contratos), ["numero", "proprietario", "inquilino", "aluguel", "ativo"]);
 assert.deepEqual(getOverviewColumns(modules.manutencoes), ["solicitante", "contrato_numero", "situacao", "data_abertura"]);
 
+for (const module of [modules.contratos, modules.lancamentos]) {
+  for (const field of ["aluguel", "iptu", "condominio", "total_bruto", "taxa"]) {
+    assert.ok(module.columns.includes(field), `${module.table}: falta ${field}`);
+  }
+}
+
 for (const module of Object.values(modules)) {
   const visible = getOverviewColumns(module);
   assert.ok(visible.length > 0 && visible.length <= 5, `${module.table}: quantidade de colunas`);

@@ -41,8 +41,8 @@ const stranger = "22222222-2222-4222-8222-222222222222";
 await db.query("INSERT INTO auth.users (id) VALUES ($1), ($2)", [staff, stranger]);
 await db.exec(`
 INSERT INTO public.equipe_usuarios (user_id) VALUES ('${staff}');
-INSERT INTO public.contratos (numero, proprietario, inquilino, aluguel, pct_imob, ativo)
-VALUES (10, 'Proprietário Teste', 'Inquilino Teste', 2000, 0.1, 1);
+INSERT INTO public.contratos (numero, proprietario, inquilino, aluguel, iptu, condominio, pct_imob, ativo)
+VALUES (10, 'Proprietário Teste', 'Inquilino Teste', 2000, 100, 300, 0.1, 1);
 INSERT INTO public.seguros (seguradora, contrato_numero, valor_parcela) VALUES ('Seguro Teste', 10, 80);
 INSERT INTO public.iptus (responsavel, contrato_numero, valor_parcela) VALUES ('IPTU Teste', 10, 100);
 INSERT INTO public.condominios (responsavel, contrato_numero, valor_parcela) VALUES ('Condomínio Teste', 10, 300);
@@ -71,7 +71,7 @@ const id = Number(rows.rows[0].id);
 await db.query("SELECT public.registrar_recebimento($1, '2026-09-24', 'PIX')", [id]);
 rows = await db.query("SELECT * FROM public.notas_fiscais");
 assert.equal(rows.rows.length, 1);
-assert.equal(Number(rows.rows[0].valor), 200);
+assert.equal(Number(rows.rows[0].valor), 200, "nota fiscal usa comissão apenas sobre o aluguel");
 rows = await db.query("SELECT * FROM public.pendencias");
 assert.equal(rows.rows.length, 3, "seguro, IPTU e condomínio geram pendências");
 await assert.rejects(db.query("SELECT public.registrar_recebimento($1, '2026-09-24', 'PIX')", [id]), /já recebido/i);
@@ -81,7 +81,11 @@ assert.equal(rows.rows.length, 0, "estorno remove nota não emitida");
 rows = await db.query("SELECT * FROM public.pendencias");
 assert.equal(rows.rows.length, 0, "estorno remove pendências abertas");
 await db.query("SELECT public.registrar_recebimento($1, '2026-09-24', 'PIX')", [id]);
-await db.query("SELECT * FROM public.gerar_competencia('2026-10')");
+const { rows: [calendar] } = await db.query(`
+    SELECT to_char(GREATEST((now() AT TIME ZONE 'America/Fortaleza')::date, DATE '2026-09-30')
+                   + INTERVAL '1 month', 'YYYY-MM') AS competencia
+`);
+await db.query("SELECT * FROM public.gerar_competencia($1)", [calendar.competencia]);
 await db.query("UPDATE public.contratos SET aluguel = 2300 WHERE numero = 10");
 rows = await db.query("SELECT competencia, aluguel FROM public.lancamentos ORDER BY competencia");
 assert.equal(Number(rows.rows[0].aluguel), 2000, "histórico recebido preservado");
